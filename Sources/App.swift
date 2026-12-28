@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try fm.copyItem(at: here, to: new)
             if fm.fileExists(atPath: there.path) { _ = try fm.replaceItemAt(there, withItemAt: new) } else { try fm.moveItem(at: new, to: there) }
         } catch { let e = NSAlert(); e.messageText = "Couldn't move it"; e.informativeText = "Drag \(Brand.name) to Applications in Finder, then open it from there."; e.runModal(); return false }
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", "sleep 0.7; /usr/bin/open \"$0\"", there.path]
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", "sleep 0.7; /usr/bin/xattr -dr com.apple.quarantine \"$0\"; /usr/bin/open \"$0\"", there.path]   // still marked "downloaded", macOS would run it from a hidden temporary folder
         try? p.run(); NSApp.terminate(nil); return true
     }
     /// Testing: waits for the shortcut or a pull to open the panel, asks `q`, and logs what happened.

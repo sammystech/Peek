@@ -47,7 +47,7 @@ final class Setup: ObservableObject {
             if n % 2 == 0, !canSee, !granted, asked["ScreenCapture"] != nil { recheckScreen() }
         }
     }
-    func unwatch() { timer?.invalidate(); timer = nil; engine?.stop(); engine = nil; other?.stop(); other = nil; if test == .running { test = .idle } }
+    func unwatch() { Guide.shared.close(); timer?.invalidate(); timer = nil; engine?.stop(); engine = nil; other?.stop(); other = nil; if test == .running { test = .idle } }
     func refresh() {
         DispatchQueue.global(qos: .userInitiated).async {
             let c = Self.claudeLink(Self.run("claude", ["auth", "status"])), g = Self.gptLink(Self.run("codex", ["login", "status"]))
@@ -90,7 +90,7 @@ final class Setup: ObservableObject {
             waiting.insert(row); NSWorkspace.shared.open(to)
         } catch { waiting.remove(row) }
     }
-    /// Always ends with the right System Settings page open. macOS's own pop-up only shows the first time.
+    /// Always ends with the right System Settings page open and the guide beside it. macOS's own pop-up only shows the first time.
     func allow(_ what: String) {
         asked[what] = Date()
         switch what {
@@ -99,7 +99,7 @@ final class Setup: ObservableObject {
         default:
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.tick += 1 } }; return }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Self.pane(what) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Guide.shared.show(what) }
     }
     /// A switch can look on but belong to an older copy of the app. This clears Peek's own entry and asks again.
     func reset(_ what: String) {
@@ -233,16 +233,9 @@ struct SetupView: View {
     @ViewBuilder private func permit(_ t: String, _ what: String, _ why: String, _ ok: Bool) -> some View {
         let asked = demo == nil && m.asked[what] != nil
         let steps = what == "Accessibility" && Access.byHand
-        item(t, !ok && asked ? (steps ? "Three steps in the window that opened:" : "Switch on \(Brand.name) in the window that opened") : why, ok, asked ? "Open again" : "Allow") { m.allow(what) }
-        if !ok, asked, steps {
-            VStack(alignment: .leading, spacing: 5) {
-                if Access.partly { step("\(Brand.name) is allowed for some apps only. Click ⓘ next to \(Brand.name) and let it control your entire Mac.") }
-                else {
-                    step("1. Click + under the list.")
-                    step("2. Choose \(Brand.name) in Applications.")
-                    step("3. Click Override System Protections, then OK each warning and allow it.")
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 12)
+        item(t, !ok && asked ? (what == "Microphone" ? "Switch on \(Brand.name) in System Settings" : "Follow the guide next to System Settings") : why, ok, asked ? "Open again" : "Allow") { m.allow(what) }
+        if !ok, demo == nil, steps, Access.partly {
+            Text("\(Brand.name) is allowed for some apps only. Click ⓘ next to it and let it control your entire Mac.").font(Theme.sans(12.5)).foregroundStyle(Theme.text).padding(.horizontal, 14).padding(.bottom, 12)
         }
         if !ok, demo == nil, m.stuck(what), !steps {
             HStack(spacing: 8) {
@@ -252,7 +245,6 @@ struct SetupView: View {
             }.padding(.horizontal, 14).padding(.bottom, 11)
         }
     }
-    private func step(_ s: String) -> some View { Text(s).font(Theme.sans(12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
     private func item(_ t: String, _ d: String, _ ok: Bool, _ verb: String, _ a: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) { Text(t).font(Theme.sans(14)).foregroundStyle(Theme.text); Text(d).font(Theme.sans(12)).foregroundStyle(Theme.sub) }

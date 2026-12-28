@@ -9,7 +9,7 @@ Ask about anything on your Mac's screen. Drag the menu bar icon onto something, 
 1. Open the download, drag Peek to Applications and open it.
 2. The setup page walks you through it: connect Claude or ChatGPT, allow Accessibility and Screen Recording, then press **Check it works**.
 
-On macOS 27.3 and later, Accessibility is called **System & App Protection Override**, and macOS shows no pop-up for it. Peek opens the page for you. Click **+**, choose Peek in Applications, then click **Override System Protections**.
+On macOS 27.3 and later, Accessibility is called **System & App Protection Override**, and macOS shows no pop-up for it. Peek opens the page and an arrow shows you what to press. Click **+**, choose Peek in Applications, then click **Override System Protections**.
 
 Peek uses the official command line tools, [Claude Code](https://code.claude.com/docs) or [Codex](https://github.com/openai/codex), and installs one if you don't have it. You sign in on Anthropic's or OpenAI's own page, and Peek never sees your password or keys.
 
@@ -44,6 +44,6 @@ Needs Xcode 27. `FAST=1` skips optimizing. Name, colors and mark are in `Sources
 
 ## Credits
 
-[Chatterbox Turbo](https://github.com/resemble-ai/chatterbox) by Resemble AI (MIT) and [mlx-audio](https://github.com/Neywa-Labs/mlx-audio) (MIT) power the voice. The sample voices in `Resources/voices` were made with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0).
+The permission guide follows System Settings the way [PermissionFlow](https://github.com/jaywcjlove/PermissionFlow) (MIT) does. [Chatterbox Turbo](https://github.com/resemble-ai/chatterbox) by Resemble AI (MIT) and [mlx-audio](https://github.com/Neywa-Labs/mlx-audio) (MIT) power the voice. The sample voices in `Resources/voices` were made with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0).
 
 Peek is an independent project. It isn't made by, or affiliated with, Anthropic or OpenAI. Claude and ChatGPT are their trademarks. MIT license.

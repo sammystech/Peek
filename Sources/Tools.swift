@@ -104,6 +104,9 @@ enum Tools {
             panel("chat", store([q, good]))
             panel("live", store([q], live: "Lower the bitrate"))
             panel("limit", store([q, bad]))
+            for (n, w, s) in [("plus", "Accessibility", Guide.Stage.list), ("warn", "Accessibility", .dialog), ("screen", "ScreenCapture", .list), ("done", "Accessibility", .done)] {
+                let g = Guide(); g.what = w; g.stage = s; png(GuideCard(g: g), "\(dir)/guide-\(n)-\(k).png", 2, dark: dark)
+            }
             png(SetupView(demo: (.out, .missing, false, .idle)), "\(dir)/setup-new-\(k).png", 2, dark: dark)
             png(SetupView(demo: (.on("Connected, Max plan"), .out, true, .good("Claude answered and Peek can see your screen."))), "\(dir)/setup-done-\(k).png", 2, dark: dark)
             png(SettingsView(demo: (false, false)), "\(dir)/settings-\(k).png", 2, dark: dark)
