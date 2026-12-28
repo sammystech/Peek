@@ -1,0 +1,5 @@
+build/
+dist/
+Private/
+.DS_Store
+__pycache__/
