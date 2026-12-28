@@ -6,11 +6,13 @@ import AVFoundation
 /// Developer commands: draw the UI to PNGs and ask real questions from the command line.
 enum Tools {
     static func run(_ a: [String]) -> Bool {
+        ChatStore.testing = true; defer { ChatStore.testing = false }
         switch a[1] {
         case "--icon": MainActor.assumeIsolated { png(AppIconArt(), a[2], 1) }
         case "--render": Theme.registerFonts(); MainActor.assumeIsolated { render(a[2]) }
         case "--ask": Theme.registerFonts(); ask(a)
         case "--check": check()
+        case "--bench": MainActor.assumeIsolated { Bench.run() }
         case "--ink":   // frames of the voice mark while someone talks
             MainActor.assumeIsolated {
             let ink = Ink(), g = 6; var cells: [NSImage] = [], beat = 0
@@ -211,6 +213,7 @@ enum Tools {
             ok("double ⌘ opens", taps([(55, true, 1), (55, false, 1.08), (55, true, 1.2), (55, false, 1.28)]))
             ok("slow taps ignored", !taps([(55, true, 1), (55, false, 1.08), (55, true, 1.9), (55, false, 1.98)]))
             ok("⌘C then ⌘ ignored", !taps([(55, true, 1), (55, false, 1.15), (55, true, 1.3), (55, false, 1.4)], key: 1.05))
+            ok("typing between taps ignored", !taps([(55, true, 1), (55, false, 1.08), (55, true, 1.2), (55, false, 1.28)], key: 1.14))
             ok("holding ⌘ ignored", !taps([(55, true, 1), (55, false, 1.08), (55, true, 1.2), (55, false, 1.9)]))
             let h = DoubleTap(); var log = ""; h.fire = { log += "F" }; h.hold = { log += $0 ? "D" : "U" }
             func k(_ down: Bool, _ ts: TimeInterval) { h.see(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: down ? .command : [], timestamp: ts, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!) }
@@ -238,6 +241,11 @@ enum Tools {
         ok("clicking Send asks", Hand.needsOK(.click(0), lk) != nil && Hand.needsOK(.key("cmd+return"), lk) != nil && Hand.needsOK(.menu(["File", "Move to Trash"]), lk) != nil && Hand.needsOK(.key("cmd+f"), lk) == nil)
         ok("sign-in status read", Setup.claudeLink((0, #"{"loggedIn":true,"subscriptionType":"max"}"#)) == .on("Connected, Max plan") && Setup.claudeLink((1, #"{"loggedIn":false}"#)) == .out && Setup.claudeLink(nil) == .missing && Setup.gptLink((0, "Logged in using ChatGPT")) == .on("Connected") && Setup.gptLink((1, "Not logged in")) == .out)
         ok("sentences split for speaking", Voice.parts("Yeah. That one is under Appearance in Settings. Want me to go there? Ok.") == ["Yeah. That one is under Appearance in Settings.", "Want me to go there? Ok."])
+        var asked = 0
+        ok("bypass needs two yeses", Bypass.approved { _ in asked += 1; return true } && asked == 2)
+        asked = 0; ok("first no stops bypass", !Bypass.approved { _ in asked += 1; return false } && asked == 1)
+        asked = 0; ok("second no stops bypass", !Bypass.approved { _ in asked += 1; return asked == 1 } && asked == 2)
+        ok("typing can't approve bypass", Bypass.warnings().allSatisfy { $0.buttons.count == 2 && $0.buttons.allSatisfy { $0.keyEquivalent != "\r" } && !$0.buttons[1].acceptsFirstResponder })
         let kept = Prefs.shared.bypass; Prefs.shared.bypass = true; let free = Prompt.system; Prefs.shared.bypass = false; let ask = Prompt.system; Prefs.shared.bypass = kept
         ok("bypass changes the rules", free.contains("no question") && !free.contains("Want me to take you there") && ask.contains("Want me to take you there") && ask.contains("Before anything that sends") && !ask.contains("Bypass") && free.contains("Never type passwords"))
         lk.bundle = "com.apple.Terminal"; ok("typing in Terminal asks", Hand.needsOK(.type("ls"), lk) != nil)

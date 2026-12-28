@@ -97,11 +97,14 @@ enum ScreenReader {
         return best
     }
 
+    /// What's known about an app without asking it anything.
+    static func name(of front: NSRunningApplication?) -> ScreenSnapshot {
+        var s = ScreenSnapshot(); guard let front else { return s }
+        s.app = front.localizedName ?? ""; s.bundle = front.bundleIdentifier ?? ""; s.pid = front.processIdentifier; return s
+    }
     /// Fast facts about the front app. Under ~100 ms in most apps.
     static func snapshot(_ front: NSRunningApplication?) -> ScreenSnapshot {
-        var s = ScreenSnapshot()
-        guard let front else { return s }
-        s.app = front.localizedName ?? ""; s.bundle = front.bundleIdentifier ?? ""; s.pid = front.processIdentifier
+        var s = name(of: front); guard s.pid != 0 else { return s }
         if hiddenApps.contains(s.bundle) { s.window = "(private app, not read)"; return s }
         let a = app(s.pid)
         if let w = AX.el(a, kAXFocusedWindowAttribute) ?? AX.el(a, kAXMainWindowAttribute) {
@@ -205,27 +208,28 @@ enum ScreenReader {
               let d = content.displays.first(where: { $0.frame.contains(p) }) ?? content.displays.first else { return nil }
         let hide = content.applications.filter { $0.processID == me || hiddenApps.contains($0.bundleIdentifier) }
         let filter = SCContentFilter(display: d, excludingApplications: hide, exceptingWindows: [])
-        let c = SCStreamConfiguration()
         let native = CGFloat(filter.pointPixelScale), k = min(1568 / max(d.frame.width, d.frame.height), native)
-        c.width = Int(d.frame.width * native); c.height = Int(d.frame.height * native); c.showsCursor = false
-        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: c) else { return nil }
         let size = CGSize(width: (d.frame.width * k).rounded(), height: (d.frame.height * k).rounded())
-        guard let full = jpeg(img, size) else { return nil }
-        var close: Data?
-        if let r = closeup?.insetBy(dx: -12, dy: -12).intersection(d.frame), r.width > 8, r.height > 8 {
-            let px = CGRect(x: (r.minX - d.frame.minX) * native, y: (r.minY - d.frame.minY) * native, width: r.width * native, height: r.height * native)
-            if let cut = img.cropping(to: px) {
-                let f = min(1, 1568 / max(px.width, px.height))
-                close = jpeg(cut, CGSize(width: px.width * f, height: px.height * f))
-            }
+        // The system scales the picture as it takes it, which is far less work than taking a huge one and shrinking it.
+        func shoot(_ out: CGSize, _ part: CGRect? = nil) async -> Data? {
+            let c = SCStreamConfiguration(); c.width = Int(out.width); c.height = Int(out.height); c.showsCursor = false; c.captureResolution = .best
+            if let part { c.sourceRect = part }
+            return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: c)).flatMap(jpeg)
         }
+        var near: (CGRect, CGSize)?
+        if let r = closeup?.insetBy(dx: -12, dy: -12).intersection(d.frame), r.width > 8, r.height > 8 {
+            let f = min(native, 1568 / max(r.width, r.height)); near = (r.offsetBy(dx: -d.frame.minX, dy: -d.frame.minY), CGSize(width: (r.width * f).rounded(), height: (r.height * f).rounded()))
+        }
+        async let whole = shoot(size)
+        let close = near == nil ? nil : await shoot(near!.1, near!.0)
+        guard let full = await whole else { return nil }
         return Shot(full: full, size: size, display: d.frame, closeup: close)
     }
-    static func jpeg(_ img: CGImage, _ s: CGSize) -> Data? {
-        guard let c = CGContext(data: nil, width: Int(s.width), height: Int(s.height), bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        c.interpolationQuality = .high; c.draw(img, in: CGRect(origin: .zero, size: CGSize(width: c.width, height: c.height)))
-        return c.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) }
+    static func jpeg(_ img: CGImage) -> Data? {
+        let d = NSMutableData()
+        guard let o = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(o, img, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(o) ? d as Data : nil
     }
 }
 

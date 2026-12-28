@@ -65,8 +65,8 @@ struct PanelView: View {
             IconButton("macwindow", "Open the app and history") { act.window() }
             IconButton("xmark", "Close (Esc)") { act.close() }
         }
-        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)
-        .overlay(alignment: .top) { Capsule().fill(Theme.line).frame(width: 38, height: 4).padding(.top, 6).allowsHitTesting(false) }
+        .padding(.leading, 16).padding(.trailing, 8).padding(.top, 10).padding(.bottom, 3)
+        .overlay(alignment: .top) { Capsule().fill(Theme.line).frame(width: 34, height: 4).padding(.top, 5).allowsHitTesting(false) }
     }
 }
 
@@ -121,7 +121,7 @@ struct ThreadView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
         } else {
             VStack(alignment: .leading, spacing: 9) {
-                MarkdownView(text: m.text)
+                MarkdownView(text: m.text).equatable()
                 if m.id == s.offered?.id { OfferCard(s: s, m: m) }
                 if !m.pointers.isEmpty {
                     Flow(spacing: 6) {
@@ -143,7 +143,7 @@ struct ThreadView: View {
     }
     private var live: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !s.liveText.isEmpty { MarkdownView(text: s.liveText) }
+            if !s.liveText.isEmpty { MarkdownView(text: s.liveText).equatable() }
             HStack(spacing: 9) {
                 PulsingSpark().frame(width: 20, height: 20)
                 if s.searching { Text("Searching the web").font(Theme.sans(13)).foregroundStyle(Theme.sub) }
@@ -173,6 +173,16 @@ struct Composer: View {
                     Spacer(minLength: 0)
                     Pill("Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!); voice.problem = nil }
                 }.padding(.horizontal, 6)
+            }
+            if small, prefs.quick, s.chat.messages.isEmpty, sees {
+                HStack(spacing: 6) {
+                    ForEach(quick, id: \.0) { q in
+                        Button { s.draft = q.1; s.send() } label: {
+                            Text(q.0).font(Theme.sans(12.5, .medium)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+                                .frame(maxWidth: .infinity).frame(height: 28).background(Theme.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Theme.line)).contentShape(Rectangle())
+                        }.buttonStyle(Press()).help(q.1)
+                    }
+                }
             }
             box
                 .padding(11)
@@ -206,6 +216,12 @@ struct Composer: View {
                 sendButton
             }
         }
+    }
+    /// What people ask most, for the thing they picked, the text they selected, or the whole screen.
+    private var quick: [(String, String)] {
+        if s.target == nil, !s.snap.selection.isEmpty { return [("Explain", "Explain the text I selected, simply."), ("Fix writing", "Fix the spelling and grammar in the text I selected. Reply with just the fixed text."), ("Translate", "Translate the text I selected. If it's in English, translate it to Spanish.")] }
+        if s.target != nil { return [("What's this?", "What is this?"), ("Explain it", "Explain this simply."), ("How do I use it?", "How do I use this?")] }
+        return [("Explain this", "Explain what I'm looking at, simply."), ("Sum it up", "Sum up what's on my screen."), ("What next?", "What should I do next here?")]
     }
     private var sees: Bool { s.useScreen && prefs.seeScreen }
     private var contextChip: some View {
@@ -250,8 +266,9 @@ struct Composer: View {
             Image(systemName: s.working ? "stop.fill" : empty ? "waveform" : "arrow.up").font(.system(size: s.working ? 11 : 14, weight: .bold))
                 .foregroundStyle(.white).frame(width: 30, height: 30)
                 .background(Theme.accentDeep, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain).help(name).accessibilityLabel(name)
+        .buttonStyle(Press()).help(name).accessibilityLabel(name)
     }
 }
 
@@ -265,7 +282,7 @@ struct IconButton: View {
                 .frame(width: 28, height: 28)
                 .background(on ? Theme.accent.opacity(0.15) : hover ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).onHover { hover = $0 }.help(tip).accessibilityLabel(tip)
+        }.buttonStyle(Press()).onHover { hover = $0 }.help(tip).accessibilityLabel(tip)
     }
 }
 
@@ -280,6 +297,15 @@ struct CopyButton: View {
     }
 }
 
+/// Every button gives a little when pressed.
+struct Press: ButtonStyle {
+    @Environment(\.isEnabled) private var on
+    @Environment(\.accessibilityReduceMotion) private var still
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.scaleEffect(c.isPressed && !still ? 0.94 : 1).opacity(!on ? 0.4 : c.isPressed ? 0.8 : 1).animation(.easeOut(duration: 0.1), value: c.isPressed)
+    }
+}
+
 struct Pill: View {
     let s: String, a: () -> Void
     init(_ s: String, _ a: @escaping () -> Void) { self.s = s; self.a = a }
@@ -287,14 +313,14 @@ struct Pill: View {
         Button(action: a) {
             Text(s).font(Theme.sans(13, .medium)).foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
 struct PulsingSpark: View {
     @Environment(\.accessibilityReduceMotion) var still
     var body: some View {
-        TimelineView(.animation(paused: still)) { t in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { t in
             let x = t.date.timeIntervalSinceReferenceDate
             Mark().fill(Theme.accent).rotationEffect(.degrees(still ? 0 : x * 40)).scaleEffect(still ? 1 : 0.86 + 0.14 * sin(x * 4))
         }.accessibilityLabel("Thinking")
@@ -321,9 +347,10 @@ struct Flow: Layout {
 }
 
 /// Enough Markdown for chat answers: headings, lists, quotes, code blocks, tables as text, inline styles.
-struct MarkdownView: View {
+struct MarkdownView: View, Equatable {
     let text: String
-    enum Block { case para(String), head(String), item(String, String, Int), code(String), quote(String), rule }
+    enum Block: Equatable { case para(String), head(String), item(String, String, Int), code(String), quote(String), rule }
+    static func == (a: Self, b: Self) -> Bool { a.text == b.text }
     var blocks: [Block] {
         var out: [Block] = [], para: [String] = [], code: [String]?, table: [String] = []
         func flush() {
@@ -365,31 +392,38 @@ struct MarkdownView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
-                switch b {
-                case .para(let s): prose(s)
-                case .head(let s): Text(Self.inline(s, size: 17)).font(Theme.serif(17, .semibold)).foregroundStyle(Theme.text).textSelection(.enabled)
-                case .item(let n, let s, let d):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(n).font(Theme.serif(15.5)).foregroundStyle(Theme.sub).frame(minWidth: 14, alignment: .trailing); prose(s)
-                    }.padding(.leading, CGFloat(min(d, 4)) * 16)
-                case .quote(let s):
-                    prose(s).padding(.leading, 12).overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 3) }
-                case .rule: Rectangle().fill(Theme.line).frame(height: 1)
-                case .code(let s):
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(s).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled).padding(11)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                    .background(Theme.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line))
-                    .overlay(alignment: .topTrailing) { CopyButton(text: s).padding(3) }
-                }
-            }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in BlockView(b: b).equatable() }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// One paragraph, list line or code box. Only the ones that changed are drawn again.
+struct BlockView: View, Equatable {
+    let b: MarkdownView.Block
+    static func == (x: Self, y: Self) -> Bool { x.b == y.b }
+    var body: some View {
+        switch b {
+        case .para(let s): prose(s)
+        case .head(let s): Text(MarkdownView.inline(s, size: 17)).font(Theme.serif(17, .semibold)).foregroundStyle(Theme.text).textSelection(.enabled)
+        case .item(let n, let s, let d):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(n).font(Theme.serif(15.5)).foregroundStyle(Theme.sub).frame(minWidth: 14, alignment: .trailing); prose(s)
+            }.padding(.leading, CGFloat(min(d, 4)) * 16)
+        case .quote(let s):
+            prose(s).padding(.leading, 12).overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 3) }
+        case .rule: Rectangle().fill(Theme.line).frame(height: 1)
+        case .code(let s):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(s).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled).padding(11)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            .background(Theme.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line))
+            .overlay(alignment: .topTrailing) { CopyButton(text: s).padding(3) }
+        }
+    }
     private func prose(_ s: String) -> some View {
-        Text(Self.inline(s)).font(Theme.serif(15.5)).lineSpacing(3.5).foregroundStyle(Theme.text).textSelection(.enabled)
+        Text(MarkdownView.inline(s)).font(Theme.serif(15.5)).lineSpacing(3.5).foregroundStyle(Theme.text).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

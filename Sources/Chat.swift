@@ -62,9 +62,17 @@ final class ChatStore: ObservableObject {
         write()
     }
     private func write() {
-        guard let d = try? JSONEncoder().encode(recent) else { return }
-        FileManager.default.createFile(atPath: Paths.store, contents: d, attributes: [.posixPermissions: 0o600])
+        if Self.testing { return }
+        let all = recent
+        Self.disk.async {   // written beside the old file, then swapped in, so a crash can't leave half a file
+            guard let d = try? JSONEncoder().encode(all) else { return }
+            let new = Paths.store + ".new"
+            if FileManager.default.createFile(atPath: new, contents: d, attributes: [.posixPermissions: 0o600]) { Darwin.rename(new, Paths.store) }
+        }
     }
+    static var testing = false   // test runs never touch your history
+    private static let disk = DispatchQueue(label: "peek.save", qos: .utility)
+    func saved() { Self.disk.sync {} }   // wait for the last save before quitting
 
     var model: Model { Model.find(Prefs.shared.modelID) }
 
@@ -74,11 +82,27 @@ final class ChatStore: ObservableObject {
         else { claude.warm(session: claude.holds(chat.claude) ? chat.claude : nil, slug: model.id == "auto" ? "sonnet" : model.slug, web: Prefs.shared.web) }
     }
     func rest() {   // let the helpers go when unused for a while
+        Usage.shared.soon(2)
         idle?.invalidate()
         idle = Timer.scheduledTimer(withTimeInterval: 600, repeats: false) { [weak self] _ in
             guard let self, !working else { return }
-            claude.stop(); openai.stop(); if !Voice.shared.on { Speaker.shared.rest() }
+            claude.stop(); openai.stop()
         }
+        quiet?.invalidate()   // the voice holds the most memory, so it goes first
+        quiet = Timer.scheduledTimer(withTimeInterval: 180, repeats: false) { _ in if !Voice.shared.on { Speaker.shared.rest() } }
+    }
+    private var quiet: Timer?, due = false, shownAt = Date.distantPast
+    /// Draw new words at most 30 times a second, however fast they arrive.
+    private func show(_ mine: Int) {
+        guard !due else { return }
+        let gap = 1 / 30 - Date().timeIntervalSince(shownAt)
+        if gap <= 0 { return draw() }
+        due = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + gap) { [weak self] in guard let self else { return }; due = false; if mine == turn, working { draw() } }
+    }
+    private func draw() {
+        shownAt = Date(); let t = Self.parse(raw, shot).0
+        if t != liveText { liveText = t; if spoken { Voice.shared.answer(t, done: false) } }
     }
     func newChat() {
         cancel(); chat = Chat(); target = nil; draft = ""; liveText = ""; onPointers?([]); warm(); focusTick += 1
@@ -95,6 +119,7 @@ final class ChatStore: ObservableObject {
     }
     func cancel() {
         guard working else { return }
+        if run == nil, !raw.isEmpty { draw() }
         turn += 1; claude.cancel(); openai.cancel()
         if run != nil {
             run = nil; let c = confirming, w = stepping; confirming = nil; stepping = nil; c?(false); w?(nil)
@@ -132,7 +157,7 @@ final class ChatStore: ObservableObject {
         if chat.title.isEmpty { chat.title = String(q.replacingOccurrences(of: "\n", with: " ").prefix(60)) }
         chat.messages.append(Message(role: .user, text: q, note: see ? (target.map { $0.kind == .window ? $0.app : "\($0.label) in \($0.app.isEmpty ? snap.app : $0.app)" } ?? snap.app) : ""))
         save()
-        working = true; searching = false; liveText = ""; raw = ""; onPointers?([])
+        working = true; searching = false; liveText = ""; raw = ""; onPointers?([]); Usage.shared.hold()
         turn += 1
         let mine = turn, t = target, old = snap
         Task { @MainActor in
@@ -194,7 +219,7 @@ final class ChatStore: ObservableObject {
             switch e {
             case .session(let id): if m.engine == .claude { chat.claude = id } else { chat.openai = id }
             case .searching: searching = true
-            case .text(let s): searching = false; raw += s; liveText = Self.parse(raw, shot).0; if spoken { Voice.shared.answer(liveText, done: false) }
+            case .text(let s): if searching { searching = false }; raw += s; show(mine)
             case .done:
                 let (text, pts) = Self.parse(raw, shot), go = Prefs.shared.act ? Tags.split(raw).go : nil
                 var a = Message(role: .assistant, text: text, note: m.name, pointers: Prefs.shared.pointing ? pts : []); a.offer = go
@@ -207,7 +232,7 @@ final class ChatStore: ObservableObject {
                     accept(a, asked: false); return
                 }
                 if spoken { Voice.shared.answer(text, done: true) }
-                if m.engine == .claude { Usage.shared.refresh(force: true) }
+                if m.engine == .claude { Usage.shared.soon(20, force: true) }
             case .failed(let why, let limit):
                 chat.messages.append(Message(role: .assistant, text: why, note: m.name, failed: true, limit: limit))
                 if m.engine == .claude, chat.claudeSeen == 0 { chat.claude = nil; claude.stop() }
@@ -244,11 +269,11 @@ final class ChatStore: ObservableObject {
         let model = runModel.id == "opus" && self.model.id == "auto" ? .sonnet : runModel, talk = Voice.shared.on
         if talk, yes { Voice.shared.hold() }
         let asked = chat.messages.last { $0.role == .user }?.text ?? goal
-        working = true; liveText = ""; onPointers?([]); run = Run(goal: goal); turn += 1
+        working = true; liveText = ""; onPointers?([]); Usage.shared.hold(); run = Run(goal: goal); turn += 1
         let mine = turn
         onRun?(true)
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.4))
+            try? await Task.sleep(for: .seconds(0.12))
             var news = "\(yes ? "They said yes." : "Go ahead.") They asked: \(asked)\nGoal: \(goal)", end = ""
             steps: for i in 1...24 {
                 let l = await Look.take()
@@ -263,7 +288,7 @@ final class ChatStore: ObservableObject {
                 if t.moves.isEmpty, t.confirm == nil, t.bad.isEmpty { end = r; break }
                 run?.note = String(Self.parse(r, nil).0.prefix(90))
                 news = t.bad.isEmpty ? "Done." : "These weren't understood: \(t.bad.joined(separator: "; "))."
-                for m in t.moves {
+                for (i, m) in t.moves.enumerated() {
                     if !Prefs.shared.bypass, let q = Hand.needsOK(m, l) {
                         let yes = await confirm(q); guard mine == turn else { return }
                         if !yes { end = "Okay, I stopped before that. Nothing after it was done."; break steps }
@@ -271,7 +296,7 @@ final class ChatStore: ObservableObject {
                     await onStep?(Hand.spot(m, l))
                     guard mine == turn else { return }
                     let wrong = await Hand.perform(m, l)
-                    try? await Task.sleep(for: .seconds(0.45))
+                    try? await Task.sleep(for: .seconds(i == t.moves.count - 1 ? 0.4 : 0.2))   // let the screen settle before looking again
                     guard mine == turn else { return }
                     if let wrong { news = "Problem: \(wrong)"; break }
                 }
@@ -289,7 +314,7 @@ final class ChatStore: ObservableObject {
             run = nil; working = false; save(); onRun?(false)
             if Prefs.shared.pointing { onPointers?(pts) }
             if talk { Voice.shared.answer(text, done: true) }
-            Usage.shared.refresh(force: true)
+            Usage.shared.soon(20, force: true)
         }
     }
     private func confirm(_ q: String) async -> Bool {

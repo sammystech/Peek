@@ -80,6 +80,14 @@ private static var python: String? { [Paths.root + "/voice-kit/env/bin/python", 
         clips.append(c); player?.scheduleBuffer(c.sound); player?.play()
         if timer == nil { stuck = Date(); timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in self?.tick() } }
     }
+    /// Nothing left to say: let the Mac's sound hardware sleep.
+    private func hush() {
+        let e = engine
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, let e, e === engine, clips.isEmpty, waiting.isEmpty else { return }
+            player?.stop(); e.stop(); player = nil; engine = nil; end = 0; last = -1
+        }
+    }
     private func open() throws {
         guard engine?.isRunning != true else { return }
         let e = AVAudioEngine(), p = AVAudioPlayerNode()
@@ -98,7 +106,7 @@ private static var python: String? { [Paths.root + "/voice-kit/env/bin/python", 
             let left = clips; clips = []; player?.stop(); engine?.stop(); engine = nil; player = nil; word = -1; stuck = Date(); left.forEach(play); return
         }
         let at = t - c.start; guard at >= 0 else { return }
-        if at >= c.length { clips.removeFirst(); word = -1; spokenClips += 1; onLevel?(0); if clips.isEmpty { timer?.invalidate(); timer = nil }; onDone?(); return }
+        if at >= c.length { clips.removeFirst(); word = -1; spokenClips += 1; onLevel?(0); if clips.isEmpty { timer?.invalidate(); timer = nil; hush() }; onDone?(); return }
         onLevel?(c.loud[min(Int(at * 30), c.loud.count - 1)])
         let w = c.words.lastIndex { $0.time <= at } ?? -1
         if word == -1, w == -1 { word = -2; onWord?(c.text, 0, true) }

@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { _ in self.close(); print("CLOSED"); fflush(stdout) } }
         }
     }
-    func applicationWillTerminate(_ n: Notification) { store.claude.stop(); store.openai.stop() }
+    func applicationWillTerminate(_ n: Notification) { store.saved(); store.claude.stop(); store.openai.stop() }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
 
     // MARK: panel
@@ -191,10 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// `near` is a Cocoa point the panel should hang from. Without one it sits by what you're likely asking about.
     func open(near: NSPoint?, target: Target?) {
         let front = Activity.shared.front, m = NSEvent.mouseLocation
-        store.snap = ScreenReader.snapshot(front)
+        store.snap = ScreenReader.name(of: front)   // a slow app can take a second to describe itself, so the panel doesn't wait for it
         store.target = target; store.useScreen = true
         if store.chat.messages.isEmpty == false, Date().timeIntervalSince(store.chat.updated) > 900, !store.working { store.chat = Chat() }
-        store.warm(); Usage.shared.refresh()
         let screen = NSScreen.screens.first { $0.frame.contains(near ?? m) } ?? NSScreen.main!
         let v = screen.visibleFrame, size = panel.frame.size
         var o: NSPoint
@@ -204,11 +203,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         o.x = min(max(o.x, v.minX + 10), v.maxX - size.width - 10); o.y = min(max(o.y, v.minY + 10), v.maxY - size.height - 6)
         panel.setFrameOrigin(o); panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil); panel.invalidateShadow()
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.13; panel.animator().alphaValue = 1 }
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.09; panel.animator().alphaValue = 1 }
         store.focusTick += 1
         overlay.model.pointers = []
-        if let target { overlay.show(); overlay.model.picked = target } else if Prefs.shared.suggest, Prefs.shared.seeScreen { suggest() }
+        if let target { overlay.show(); overlay.model.picked = target }
+        let hint = target == nil && Prefs.shared.suggest && Prefs.shared.seeScreen
+        look(front) { [weak self] in if hint, let self, panel.isVisible { suggest() } }
         watchMouse()
+        DispatchQueue.main.async { self.store.warm(); Usage.shared.soon(20) }
+    }
+    /// Fill in the window title and selection without holding anything up.
+    private func look(_ front: NSRunningApplication?, then: @escaping () -> Void = {}) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            let s = ScreenReader.snapshot(front)
+            DispatchQueue.main.async { if self.store.snap.pid == s.pid { self.store.snap = s }; then() }
+        }
     }
     func close() {
         if store.run != nil { store.cancel() }
@@ -247,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         overlay.show()
         if overlay.model.cursor == nil { overlay.model.cursor = ChatStore.mouse; try? await Task.sleep(for: .seconds(0.05)) }
         overlay.model.cursor = p; panel.ignoresMouseEvents = true
-        try? await Task.sleep(for: .seconds(0.38)); overlay.model.pressing = true
+        try? await Task.sleep(for: .seconds(0.26)); overlay.model.pressing = true
         Task { try? await Task.sleep(for: .seconds(0.3)); overlay.model.pressing = false; panel.ignoresMouseEvents = false }
     }
 
@@ -357,13 +366,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.contentView = NSHostingView(rootView: MainView(s: store, act: actions)); w.contentMinSize = NSSize(width: 760, height: 500)
             w.center(); w.setFrameAutosaveName("PeekMain"); w.delegate = self; main = w
         }
-        store.useScreen = false; store.snap = ScreenReader.snapshot(Activity.shared.front)
+        store.useScreen = false; store.snap = ScreenReader.name(of: Activity.shared.front); look(Activity.shared.front)
         NSApp.setActivationPolicy(.regular); NSApp.activate(); main?.makeKeyAndOrderFront(nil)
-        store.warm(); Usage.shared.refresh(); store.focusTick += 1
+        store.warm(); Usage.shared.soon(5); store.focusTick += 1
     }
     func windowWillClose(_ n: Notification) {   // back to living in the menu bar only
         if Voice.shared.on { Voice.shared.stop() }
         store.rest(); NSApp.setActivationPolicy(.accessory)
+        DispatchQueue.main.async { self.main?.contentView = nil; self.main = nil }   // a hidden window would keep redrawing
     }
     @objc private func newInWindow() { Page.shared.settings = false; Page.shared.setup = false; store.newChat() }
     private func makeMenus() {

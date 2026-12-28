@@ -26,13 +26,21 @@ struct SettingsView: View {
                 line; row("Shortcut", nil) {
                     Picker("", selection: $p.shortcut) { ForEach(Shortcut.allCases) { Text($0.label).tag($0) } }.labelsHidden().fixedSize()
                 }
-                line; toggle("See my screen", "Sends a screenshot with each question", $p.seeScreen)
+                line; toggle("Open at login", nil, Binding(get: { p.atLogin }, set: { p.atLogin = $0 }))
+            }
+            group("Doing things for you") {
+                toggle("Go and do things on screen", p.bypass ? "Starts as soon as you ask. Esc stops it." : "Asks you first, every time. Esc stops it.", Binding(get: { p.act }, set: { p.act = $0; fresh() }))
+                if p.act { line; toggle("Bypass permissions", "Never asks, even to send, delete or buy", Binding(get: { p.bypass }, set: { $0 ? sure() : { p.bypass = false; fresh() }() })) }
+            }
+            group("Seeing your screen") {
+                toggle("See my screen", "Sends a screenshot with each question", $p.seeScreen)
+                line; toggle("Quick questions", "One-click buttons when it opens", $p.quick)
                 line; toggle("Suggest things to ask about", "Outlines likely things when it opens", $p.suggest)
                 line; toggle("Point at things in answers", nil, $p.pointing)
-                line; toggle("Go and do things on screen", p.bypass ? "Starts as soon as you ask. Esc stops it." : "Asks you first, every time. Esc stops it.", Binding(get: { p.act }, set: { p.act = $0; fresh() }))
-                if p.act { line; toggle("Bypass permissions", "Never asks, even to send, delete or buy", Binding(get: { p.bypass }, set: { $0 ? sure() : { p.bypass = false; fresh() }() })) }
                 line; toggle("Remember what I was doing", "Recent app and window names, never saved", $p.activity)
-                line; toggle("Search the web", nil, $p.web)
+            }
+            group("Answers and voice") {
+                toggle("Search the web", nil, $p.web)
                 line; toggle("Read answers aloud", "When you ask by voice", $p.speak)
                 line; row("Voice", Speaker.available ? nil : "Using the Mac's voice. Install the natural one in Set up.") {
                     if Speaker.available { HStack(spacing: 8) {
@@ -40,7 +48,6 @@ struct SettingsView: View {
                         Picker("", selection: Binding(get: { Speaker.chosen }, set: { p.voice = $0 })) { ForEach(Speaker.voices, id: \.id) { Text($0.name).tag($0.id) } }.labelsHidden().frame(maxWidth: 150)
                     } }
                 }
-                line; toggle("Open at login", nil, Binding(get: { p.atLogin }, set: { p.atLogin = $0 }))
             }
         }
         .padding(26).padding(.top, 14).frame(width: 520).background(Theme.bg)
@@ -48,12 +55,7 @@ struct SettingsView: View {
     }
     /// The helpers read their rules when they start, so start them again.
     private func fresh() { if !ChatStore.shared.working { ChatStore.shared.claude.stop(); ChatStore.shared.openai.stop() } }
-    private func sure() {
-        let a = NSAlert(); a.messageText = "Let Peek act without asking?"
-        a.informativeText = "Peek will click, type, send, delete and buy as soon as you ask, with no Yes button first. It can make mistakes, and a misleading web page could trick it. Esc, a click or any key stops it. It still won't type passwords or open password apps."
-        a.addButton(withTitle: "Turn on"); a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { p.bypass = true; fresh() }
-    }
+    private func sure() { if Bypass.approved() { p.bypass = true; fresh() } }
     private var line: some View { Rectangle().fill(Theme.line).frame(height: 1) }
     private func group<V: View>(_ t: String?, @ViewBuilder _ v: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -81,5 +83,22 @@ struct SettingsView: View {
                     .background(Theme.accentDeep, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }.buttonStyle(.plain)
         }
+    }
+}
+
+/// Turning on Bypass permissions takes two yeses, in two different warnings.
+enum Bypass {
+    static func warnings() -> [NSAlert] {
+        [make("Let \(Brand.name) act without asking?", "\(Brand.name) will click and type on your screen as soon as you ask for something. You won't see a Yes button first.\n\nIt can make mistakes. Pressing Esc, clicking or typing stops it.", "Continue"),
+         make("Are you sure? It won't ask before it sends, deletes or buys", "Some of those can't be undone. A misleading web page or email could also trick it into doing something you didn't want.\n\nIt still won't type passwords or open password apps. You can turn this off here any time.", "Turn On Bypass")]
+    }
+    /// Stops at the first no.
+    static func approved(_ ask: (NSAlert) -> Bool = { $0.runModal() == .alertSecondButtonReturn }) -> Bool { warnings().allSatisfy(ask) }
+    private static func make(_ t: String, _ d: String, _ yes: String) -> NSAlert {
+        let a = NSAlert(); a.alertStyle = .critical; a.messageText = t; a.informativeText = d
+        a.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"   // typing can never say yes: no Return, and Space can't reach the button
+        let b = a.addButton(withTitle: yes); b.keyEquivalent = ""; b.hasDestructiveAction = true; b.refusesFirstResponder = true
+        a.layout(); a.window.initialFirstResponder = a.buttons[0]
+        return a
     }
 }

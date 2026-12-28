@@ -28,7 +28,7 @@ struct OverlayView: View {
             if let h = m.hover, !m.candidates.contains(h) { box(h.rect, strong: true, fill: 0.08, label: h.kind == .window ? h.label : nil) }
             if let p = m.picked, m.pull == nil { box(p.rect, strong: true, fill: 0.05, label: nil) }
             ForEach(m.pointers) { p in PointerBox(rect: local(p.rect.insetBy(dx: -5, dy: -5)), label: p.label, bounds: size) }
-            if let c = m.cursor { PeekCursor(pressing: m.pressing).position(x: c.x - origin.x + 11, y: c.y - origin.y + 13).animation(still ? nil : .spring(duration: 0.34, bounce: 0.12), value: c) }
+            if let c = m.cursor { PeekCursor(pressing: m.pressing).position(x: c.x - origin.x + 11, y: c.y - origin.y + 13).animation(still ? nil : .spring(duration: 0.24, bounce: 0.1), value: c) }
             if let p = m.pull { tether(p.from, p.to) }
         }
         .frame(width: size.width, height: size.height)

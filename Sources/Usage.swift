@@ -8,6 +8,12 @@ final class Usage: ObservableObject {
     @Published var week: Limit?
     private var last = Date.distantPast
 
+    private var later: Timer?
+    /// Claude can't start on a question while it looks this up (about 2.5 s), so it waits for a quiet moment.
+    func soon(_ s: Double, force: Bool = false) {
+        later?.invalidate(); later = Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in if !ChatStore.shared.working { self?.refresh(force: force) } }
+    }
+    func hold() { later?.invalidate() }
     func refresh(force: Bool = false) {
         guard Date().timeIntervalSince(last) > (force ? 5 : 60) else { return }
         last = Date()

@@ -77,7 +77,7 @@ struct VoiceMark: View {
     @Environment(\.accessibilityReduceMotion) var still
     @Environment(\.colorScheme) var scheme
     var body: some View {
-        TimelineView(.animation(paused: still)) { t in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { t in
             Canvas { g, s in
                 if !still { ink.tick(t.date, level: v.level, beat: v.beat, state: v.state) }
                 ink.draw(&g, s, line: scheme == .dark ? .white : Color(nsColor: NSColor(hex: 0x141413)))
@@ -132,7 +132,7 @@ struct VoiceStage: View {
                 round("xmark", "End voice (Esc)", Theme.bubble, Theme.text) { v.stop() }
                 Spacer()
                 if v.state == .speaking { round("mic.fill", "Interrupt and talk", Theme.accentDeep, .white) { v.start(hold: false) } }
-                else { round("arrow.up", "Ask now", Theme.accentDeep, .white) { v.finish() }.disabled(!canAsk).opacity(canAsk ? 1 : 0.4) }
+                else { round("arrow.up", "Ask now", Theme.accentDeep, .white) { v.finish() }.disabled(!canAsk) }
             }.frame(maxWidth: big ? 260 : .infinity).padding(.horizontal, 12)
         }.padding(.bottom, 12)
     }
@@ -141,7 +141,7 @@ struct VoiceStage: View {
     private func tap() { if v.state == .speaking { v.start(hold: false) } else if canAsk { v.finish() } }
     private func round(_ i: String, _ t: String, _ bg: Color, _ fg: Color, _ a: @escaping () -> Void) -> some View {
         Button(action: a) { Image(systemName: i).font(.system(size: 13, weight: .bold)).foregroundStyle(fg).frame(width: 36, height: 36).background(bg, in: Circle()) }
-            .buttonStyle(.plain).help(t).accessibilityLabel(t)
+            .buttonStyle(Press()).help(t).accessibilityLabel(t)
     }
 }
 
@@ -165,7 +165,7 @@ struct AskCard: View {
                 Button(action: yes) {
                     Text("Yes").font(Theme.sans(13.5, .semibold)).foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 7)
                         .background(Theme.accentDeep, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
                 Pill("Not now", no)
             }
         }

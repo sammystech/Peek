@@ -26,7 +26,7 @@ Peek uses the official command line tools, [Claude Code](https://code.claude.com
 
 ## Before you turn on Bypass permissions
 
-Peek normally asks before it does anything, and again before it sends, deletes or buys. **Bypass permissions** (off by default, in Settings) removes both questions. Text on your screen, such as a web page or an email, could then trick it into doing something you didn't want. It still never types passwords. Leave it off unless you're watching.
+Peek normally asks before it does anything, and again before it sends, deletes or buys. **Bypass permissions** (off by default, in Settings, and you have to approve two warnings to turn it on) removes both questions. Text on your screen, such as a web page or an email, could then trick it into doing something you didn't want. It still never types passwords. Leave it off unless you're watching.
 
 ## Privacy
 

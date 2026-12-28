@@ -20,6 +20,7 @@ final class Prefs: ObservableObject {
     @AppStorage("model") var modelID = "auto"
     @AppStorage("seeScreen") var seeScreen = true
     @AppStorage("suggest") var suggest = true
+    @AppStorage("quick") var quick = true       // one-click questions in the empty panel
     @AppStorage("pointing") var pointing = true
     @AppStorage("activity") var activity = true
     @AppStorage("web") var web = true
@@ -56,10 +57,9 @@ struct Model: Identifiable, Equatable {
     /// Auto: quick look-ups go to Sonnet, anything that needs real thinking goes to Opus.
     static func route(_ q: String, codeApp: Bool) -> Model {
         let s = q.lowercased()
-        let hard = ["why", "explain", "debug", "error", "bug", "fix", "solve", "prove", "calculate", "compare", "analy",
-                    "review", "code", "strategy", "should i", "best way", "how would", "how do i", "how does", "write", "plan",
-                    "equation", "step by step", "in depth", "think", "wrong", "derive", "integral", "difference between"]
-        if s.count > 180 || s.contains("\n") || hard.contains(where: s.contains) { return opus }
-        return codeApp && s.count > 60 ? opus : sonnet
+        // Opus takes over twice as long to start, so it's kept for questions that are worth the wait.
+        let hard = ["debug", "solve", "prove", "calculate", "analyz", "analys", "strategy", "in depth", "think hard", "think about", "derive", "integral", "equation", "why does", "why is", "why isn", "why doesn", "review this", "review my"]
+        if s.count > 280 || hard.contains(where: s.contains) { return opus }
+        return codeApp && ["why", "bug", "error", "fix", "wrong"].contains(where: s.contains) ? opus : sonnet
     }
 }
