@@ -9,7 +9,6 @@ enum Brand {
     static let bg: (UInt32, UInt32) = (0xFAFBFA, 0x202322), side: (UInt32, UInt32) = (0xF1F4F2, 0x191B1A), pressed: (UInt32, UInt32) = (0xDEE4E1, 0x101211)
     static let card: (UInt32, UInt32) = (0xFFFFFF, 0x2A2E2C), bubble: (UInt32, UInt32) = (0xE9EEEB, 0x121413), text: (UInt32, UInt32) = (0x131615, 0xF4F7F5)
     static let sub: (UInt32, UInt32) = (0x55605B, 0xA6B0AB), line: (UInt32, UInt32) = (0xD9E0DC, 0x3B413E), hover: (UInt32, UInt32) = (0xE8EDEA, 0x343937)
-    static let loops = false   // false: the voice mark is a ring of moving bars
     static let plan = false    // false: Connect uses Anthropic's Console sign-in. Apps for other people may not offer Claude plan sign-in.
     static let fonts: [String] = [], sans = "", serif = ""   // empty: the system's own fonts
 }

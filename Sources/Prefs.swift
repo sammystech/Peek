@@ -28,6 +28,8 @@ final class Prefs: ObservableObject {
     @AppStorage("bypass") var bypass = false   // do what was asked without a Yes card
     @AppStorage("speak") var speak = true
     @AppStorage("voice") var voice = ""
+    @AppStorage("talks") var talks = false          // the last question was spoken
+    @AppStorage("interrupt") var interrupt = true   // talking over Peek stops it
     @AppStorage("welcomed") var welcomed = false
 
     var atLogin: Bool {

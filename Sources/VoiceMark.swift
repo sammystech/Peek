@@ -1,86 +1,65 @@
 import SwiftUI
 
-/// The voice line. Loudness and words are added at the right edge and drift left, so it shows what was just said.
-final class Ink {
-    struct Dot { var t: Double, phase: Double, amp: Double }
-    static let span = 2.0
-    private(set) var dots: [Dot] = []
-    private(set) var now = 0.0, swell = 0.0
-    private var phase = 0.0, amp = 0.0, kick = 0.0, beat = 0, last: Date?
+/// A line of light shaped by the sound itself. Low notes swell the middle, high ones ripple the ends,
+/// each word sends a wave outward, and the color shows who is talking.
+final class Wave {
+    private var fast = [Double](repeating: 0, count: Bands.count), mid = [Double](repeating: 0, count: Bands.count), slow = [Double](repeating: 0, count: Bands.count)
+    private var rings: [(age: Double, power: Double)] = [], beat = 0, last: Date?
+    private(set) var now = 0.0, mine = 0.0, think = 0.0     // mine: 0 you, 1 Peek
 
-    init() {   // opens looking like the mark: two loops on a line
-        for i in 0...260 {
-            let u = Double(i) / 260, turns = min(max((u - 0.22) / 0.56, 0), 1) * 2
-            phase = turns * 2 * .pi
-            dots.append(Dot(t: u * Self.span, phase: phase, amp: turns <= 0 || turns >= 2 ? 0 : turns < 1 ? 0.8 : 1))
-        }
-        now = Self.span
-    }
-    func tick(_ d: Date, level: Double, beat b: Int, state: Voice.State) {
+    func tick(_ d: Date, bands: [Float], beat b: Int, state: Voice.State) {
         let dt = min(max(last.map { d.timeIntervalSince($0) } ?? 0, 0), 0.05); last = d
-        guard dt > 0 else { return }
-        step(dt, level: level, beat: b, state: state)
+        if dt > 0 { step(dt, bands: bands, beat: b, state: state) }
     }
-    func step(_ dt: Double, level: Double, beat b: Int, state: Voice.State) {
-        if b != beat { beat = b; kick = 1 }
-        kick *= exp(-dt * 5.5)
-        let want: Double = switch state {
-        case .thinking: 0.42 + 0.06 * sin(now * 3)
-        case .speaking: min(1, 0.25 + 0.55 * level + 0.35 * kick)
-        case .listening: min(1, max(0, level - 0.08) * 0.95 + kick * 0.45)
-        case .off: 0
+    func step(_ dt: Double, bands: [Float], beat b: Int, state: Voice.State) {
+        now += dt
+        func ease(_ v: inout Double, _ to: Double, _ up: Double, _ down: Double) { v += (to - v) * (1 - exp(-dt * (to > v ? up : down))) }
+        let live = state == .listening || state == .speaking
+        for k in fast.indices {
+            let v = live ? pow(max(0, Double(bands[k]) - 0.12) / 0.88, 1.25) : 0
+            ease(&fast[k], v, 38, 13); ease(&mid[k], v, 17, 6); ease(&slow[k], v, 8, 3)
         }
-        amp += (want - amp) * (1 - exp(-dt * (want > amp ? 13 : 4.5)))
-        swell += (min(1, max(level, kick * 0.8)) - swell) * (1 - exp(-dt * 9))
-        phase += dt * (9.5 + 2.5 * min(amp, 1)); now += dt
-        dots.append(Dot(t: now, phase: phase, amp: amp))
-        while let f = dots.first, f.t < now - Self.span - 0.2 { dots.removeFirst() }
+        ease(&mine, state == .speaking ? 1 : state == .thinking ? 0.8 : 0, 9, 9); ease(&think, state == .thinking ? 1 : 0, 7, 10)
+        if b != beat { beat = b; if live { rings.append((0, 0.35 + 0.65 * fast.max()!)); if rings.count > 5 { rings.removeFirst() } } }
+        for i in rings.indices { rings[i].age += dt }; rings.removeAll { $0.age > 1.1 }
     }
-    func draw(_ g: inout GraphicsContext, _ s: CGSize, line: Color) {
-        let R = min(s.width, s.height) / 2 * 0.86, c = CGPoint(x: s.width / 2, y: s.height / 2)
-        if !Brand.loops { return bars(&g, c, R, line) }
-        var blob = Path()
-        for i in 0..<72 {
-            let a = Double(i) / 72 * 2 * .pi
-            let w = 1 + 0.03 * sin(2 * a + now * 0.7 + 0.6) + 0.025 * sin(3 * a - now * 0.9) + swell * (0.022 * sin(4 * a + now * 3.1) + 0.07)
-            let p = CGPoint(x: c.x + cos(a) * R * w, y: c.y + sin(a) * R * w)
-            i == 0 ? blob.move(to: p) : blob.addLine(to: p)
-        }
-        blob.closeSubpath()
-        g.fill(blob, with: .color(Theme.accent))
-        g.clip(to: blob)
-        var l = Path(), first = true
-        let speed = 2.5 * R / Self.span
-        for d in dots {
-            let up = R * 0.36 * d.amp * (1 - cos(d.phase)), y = c.y + R * (0.26 + 0.035 * sin(d.t * 2.6) * (1 - min(d.amp * 2, 1))) - up
-            let x = c.x + R * 1.25 - (now - d.t) * speed + (Brand.loops ? R * 0.42 * pow(d.amp, 0.8) * sin(d.phase) + up * 0.3 : 0)
-            first ? l.move(to: CGPoint(x: x, y: y)) : l.addLine(to: CGPoint(x: x, y: y)); first = false
-        }
-        g.stroke(l, with: .color(line), style: .init(lineWidth: R * 0.115, lineCap: .round, lineJoin: .round))
+    private func height(_ x: Double, _ v: [Double], _ lag: Double) -> Double {
+        let a = abs(x), at = min(a * 1.08, 0.999) * Double(v.count - 1), k = Int(at), f = at - Double(k), s = f * f * (3 - 2 * f)
+        var h = v[k] * (1 - s) + v[min(k + 1, v.count - 1)] * s
+        h *= 0.72 + 0.28 * sin(a * 15 - now * 7 + lag + (x < 0 ? 0.9 : 0))
+        for r in rings { let far = a - (r.age - lag * 0.05) * 1.25; h += r.power * 0.34 * exp(-far * far * 90) * exp(-r.age * 2.6) }
+        for side in [-1.0, 1] { let far = x - side * 0.62 * sin(now * 2.5); h += think * 0.3 * exp(-far * far * 60) }   // thinking: two lights crossing
+        return h * pow(max(0, 1 - x * x), 1.4)
     }
-    private func bars(_ g: inout GraphicsContext, _ c: CGPoint, _ R: Double, _ line: Color) {
-        let r = R * (0.92 + 0.06 * swell)
-        g.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(Theme.accent), lineWidth: R * 0.13)
-        let n = 9
-        for i in 0..<n {
-            let u = Double(i) / Double(n - 1), t = now - Self.span * 0.6 * (1 - u)
-            let d = dots.last { $0.t <= t } ?? dots[0], x = (u - 0.5) * 2, room = sqrt(1 - x * x * 0.62)
-            let h = R * (0.1 + 0.95 * d.amp * (0.6 + 0.4 * sin(d.phase))) * room
-            g.fill(Path(roundedRect: CGRect(x: c.x + x * R * 0.56 - R * 0.045, y: c.y - h / 2, width: R * 0.09, height: h), cornerRadius: R * 0.045), with: .color(Theme.accent))
+    func draw(_ g: inout GraphicsContext, _ s: CGSize, dark: Bool) {
+        let c = s.height / 2, w = s.width, tall = s.height * 0.47, n = max(60, Int(w / 4))
+        let me = Color(nsColor: NSColor(hex: Brand.accent)), you = dark ? Color(white: 0.96) : Color(white: 0.13), tone = you.mix(with: me, by: mine), glow = you.mix(with: me, by: 0.25 + 0.75 * mine)
+        func shape(_ v: [Double], _ size: Double, _ lag: Double) -> Path {
+            let y = (0...n).map { height(Double($0) / Double(n) * 2 - 1, v, lag) * tall * size + 0.9 }
+            var p = Path(); p.move(to: CGPoint(x: 0, y: c))
+            for i in 0...n { p.addLine(to: CGPoint(x: w * Double(i) / Double(n), y: c - y[i])) }
+            for i in (0...n).reversed() { p.addLine(to: CGPoint(x: w * Double(i) / Double(n), y: c + y[i] * 0.82)) }
+            p.closeSubpath(); return p
         }
+        func across(_ col: Color, _ o: Double) -> GraphicsContext.Shading {
+            .linearGradient(Gradient(stops: [.init(color: col.opacity(0), location: 0), .init(color: col.opacity(o), location: 0.22), .init(color: col.opacity(o), location: 0.78), .init(color: col.opacity(0), location: 1)]), startPoint: .zero, endPoint: CGPoint(x: w, y: 0))
+        }
+        g.fill(shape(slow, 1.12, 1.7), with: across(glow, 0.16))
+        g.fill(shape(mid, 0.86, 0.8), with: across(glow, 0.34))
+        g.fill(shape(fast, 0.52, 0), with: across(tone, 0.95))
     }
 }
 
-struct VoiceMark: View {
+struct VoiceWave: View {
     @ObservedObject var v = Voice.shared
-    @State private var ink = Ink()
+    @State private var wave = Wave()
     @Environment(\.accessibilityReduceMotion) var still
     @Environment(\.colorScheme) var scheme
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { t in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: false)) { t in
             Canvas { g, s in
-                if !still { ink.tick(t.date, level: v.level, beat: v.beat, state: v.state) }
-                ink.draw(&g, s, line: scheme == .dark ? .white : Color(nsColor: NSColor(hex: 0x141413)))
+                wave.tick(t.date, bands: still ? [Float](repeating: Float(v.level) * 0.6, count: Bands.count) : Bands.now, beat: still ? 0 : v.beat, state: v.state)
+                wave.draw(&g, s, dark: scheme == .dark)
             }
         }
     }
@@ -117,21 +96,21 @@ struct LiveWords: View {
     }
 }
 
-/// The talking view: the mark, the words, and two buttons.
+/// The talking view: the sound, the words, and two buttons.
 struct VoiceStage: View {
     @ObservedObject var v = Voice.shared
     @ObservedObject var s: ChatStore
     var big = false
     var body: some View {
         VStack(spacing: big ? 30 : 12) {
-            Button { tap() } label: { VoiceMark().frame(width: big ? 210 : 132, height: big ? 210 : 132).contentShape(Circle()) }
+            Button { tap() } label: { VoiceWave().frame(maxWidth: big ? 720 : .infinity).frame(height: big ? 190 : 112).contentShape(Rectangle()) }
                 .buttonStyle(.plain).help(tip).accessibilityLabel(tip)
             LiveWords(size: big ? 25 : 18).padding(.horizontal, 22).frame(maxWidth: 620, minHeight: big ? 70 : 48, alignment: .top)
             if let m = s.offered { OfferCard(s: s, m: m).padding(.horizontal, 12).frame(maxWidth: 460) }
             HStack {
                 round("xmark", "End voice (Esc)", Theme.bubble, Theme.text) { v.stop() }
                 Spacer()
-                if v.state == .speaking { round("mic.fill", "Interrupt and talk", Theme.accentDeep, .white) { v.start(hold: false) } }
+                if v.state == .speaking { round("mic.fill", Prefs.shared.interrupt ? "Just talk to interrupt, or press this" : "Interrupt and talk", Theme.accentDeep, .white) { v.start(hold: false) } }
                 else { round("arrow.up", "Ask now", Theme.accentDeep, .white) { v.finish() }.disabled(!canAsk) }
             }.frame(maxWidth: big ? 260 : .infinity).padding(.horizontal, 12)
         }.padding(.bottom, 12)

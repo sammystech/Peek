@@ -13,15 +13,16 @@ enum Tools {
         case "--ask": Theme.registerFonts(); ask(a)
         case "--check": check()
         case "--bench": MainActor.assumeIsolated { Bench.run() }
-        case "--ink":   // frames of the voice mark while someone talks
+        case "--wave":   // frames of the voice animation: --wave recording out.png [--light]
             MainActor.assumeIsolated {
-            let ink = Ink(), g = 6; var cells: [NSImage] = [], beat = 0
-            for i in 0..<18 {
-                for f in 0..<12 { let t = Double(i * 12 + f) / 60, talk = t > 0.7 && t < 2.6; if talk, (i * 12 + f) % 20 == 0 { beat += 1 }
-                    ink.step(1 / 60, level: talk ? 0.45 + 0.35 * sin(t * 9) : 0.05, beat: beat, state: t < 2.8 ? .listening : .thinking) }
-                let r = ImageRenderer(content: Canvas { c, s in ink.draw(&c, s, line: .white) }.frame(width: 150, height: 150).background(Theme.bg)); r.scale = 1; cells.append(r.nsImage!)
-            }
-            png(VStack(spacing: 0) { ForEach(0..<3, id: \.self) { y in HStack(spacing: 0) { ForEach(0..<g, id: \.self) { x in Image(nsImage: cells[y * g + x]) } } } }, a[2], 1, dark: true)
+                let dark = !a.contains("--light"), x = Rehearsal.load(a[2]), b = Bands(), wave = Wave(); var cells: [NSImage] = [], beat = 0
+                let talk = min(x.count / 267, 200)
+                for f in 0..<(talk + 60) {
+                    let v = f < talk ? b.next(Array(x[f * 267..<(f + 1) * 267])) : [Float](repeating: 0, count: 16); if f < talk, f % 17 == 0 { beat += 1 }
+                    wave.step(1 / 60, bands: v, beat: beat, state: f >= talk ? .thinking : f < talk / 2 ? .listening : .speaking)
+                    if f % ((talk + 60) / 15) == 8 { let r = ImageRenderer(content: Canvas { c, s in wave.draw(&c, s, dark: dark) }.frame(width: 420, height: 112).background(Theme.bg).environment(\.colorScheme, dark ? .dark : .light)); r.scale = 1; cells.append(r.nsImage!) }
+                }
+                png(VStack(spacing: 4) { ForEach(0..<5, id: \.self) { y in HStack(spacing: 4) { ForEach(0..<3, id: \.self) { x in if y * 3 + x < cells.count { Image(nsImage: cells[y * 3 + x]) } } } } }, a[3], 1, dark: dark)
             }
         case "--plan":
             let c = ChatStore.shared; c.dry = true; c.useScreen = true; Activity.shared.start(); c.snap = ScreenReader.snapshot(Activity.shared.front)
@@ -39,7 +40,7 @@ enum Tools {
             print("check", m.test); m.unwatch()
         case "--cansee": print(CGPreflightScreenCaptureAccess() ? "yes" : "no", "accessibility:", Access.trusted())
         case "--mic":   // sets the microphone up without switching it on
-            let (_, c) = AsyncStream<AnalyzerInput>.makeStream(), e = try! Voice.mic(to: AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!, c) { _ in }
+            let (_, c) = AsyncStream<AnalyzerInput>.makeStream(), e = try! Voice.mic(Hearing(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!, c) { _, _, _ in })
             print("mic:", e.device.localizedName, "built-in:", e.device.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn), "usual:", AVCaptureDevice.default(for: .audio)?.localizedName ?? "none", "running:", e.session.isRunning)
             // the same path a real sound takes, with a made-up tone
             let f = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: true)!, p = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: 1024)!; p.frameLength = 1024
@@ -49,13 +50,26 @@ enum Tools {
             CMSampleBufferSetDataBufferFromAudioBufferList(s!, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: p.audioBufferList)
             let back = Ear.buffer(s!); print("tone in \(Voice.loudness(p)) out \(back.map { Voice.loudness($0) } ?? -1), \(back?.frameLength ?? 0) samples")
         case "--hear": hear(a[2])
-        case "--talk":   // the whole voice loop, silently, from a recording
-            let v = Voice.shared, t0 = Date(); var was = ""; v.rehearsal = a[2]; v.start(hold: false)
-            var ended = false
-            while !ended, Date().timeIntervalSince(t0) < 45 {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                let now = "\(v.state)"; if now != was { was = now; if v.state == .speaking { print("  natural voice:", v.saying) }; print(String(format: "%.1fs", Date().timeIntervalSince(t0)), now, v.heard) }
-                ended = v.state == .off && Date().timeIntervalSince(t0) > 1
+        case "--talk":   // a whole call, silently: --talk question [--then words] [--after seconds] [--when speaking|thinking] [--echo loudness]
+            func opt(_ n: String) -> String? { a.firstIndex(of: n).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } }
+            let v = Voice.shared, t0 = Date(), room = Rehearsal(a[2], echo: Float(opt("--echo") ?? "0") ?? 0); var was = "", spoke: Date?, cue: Date?, turns = 0
+            let when = opt("--when") ?? "speaking"; v.rehearsal = room; v.start(hold: false)
+            func at() -> String { String(format: "%5.2f", Date().timeIntervalSince(t0)) }
+            if a.contains("--trace") { v.trace = { print("   ", at(), $0) } }
+            var hushed = false
+            while Date().timeIntervalSince(t0) < 26 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                let now = "\(v.state)"
+                if now != was {
+                    if now == "speaking" { print(at(), "SPEAKING", String(format: "%.2fs after you stopped:", Date().timeIntervalSince(room.doneAt)), v.saying); turns += 1; spoke = Date() }
+                    else if was == "speaking", let c = cue, room.busy || Date().timeIntervalSince(room.doneAt) < 1 { print(at(), "LISTENING", String(format: "%.2fs after you started talking:", Date().timeIntervalSince(c)), v.heard) }
+                    else { print(at(), now, String(format: "(%.2fs after you stopped)", Date().timeIntervalSince(room.doneAt)), v.heard) }
+                    fflush(stdout); was = now; if now == when, spoke == nil { spoke = Date() }
+                }
+                if let c = cue, !hushed, Speaker.shared.paused || v.state == .listening { hushed = true; print(at(), "WENT QUIET", String(format: "%.2fs after you started talking", Date().timeIntervalSince(c))) }
+                if let f = opt("--then"), cue == nil, let s = spoke, Date().timeIntervalSince(s) > Double(opt("--after") ?? "1.5")! { cue = Date(); room.say(f); print(at(), "you talk over it") }
+                if v.state == .off, Date().timeIntervalSince(t0) > 1 { break }
+                if v.state == .listening, v.heard.isEmpty, turns > 0, opt("--then") == nil || cue != nil, !room.busy, Date().timeIntervalSince(room.doneAt) > 4 { break }
             }
             for m in ChatStore.shared.chat.messages { print("-", m.text) }
             print("natural sentences finished:", Speaker.shared.spokenClips, "beats:", v.beat, "mic:", Ear.pick?.localizedName ?? "none"); Speaker.shared.rest()
@@ -123,7 +137,7 @@ enum Tools {
             let rs = store([q]); rs.working = true; rs.run = Run(goal: "Open the Appearance settings", note: "Opening System Settings"); panel("run", rs)
             rs.run?.confirm = "Click \u{201C}Send\u{201D} in Mail?"; panel("confirm", rs)
             win("home", store([])); win("chat", store([q, good]))
-            Voice.shared.state = .listening; Voice.shared.heard = "What does this error mean and how do I"; Voice.shared.level = 0.7
+            Voice.shared.state = .listening; Voice.shared.heard = "What does this error mean and how do I"; Voice.shared.level = 0.7; Bands.now = [0.5, 0.7, 0.85, 0.8, 0.6, 0.45, 0.6, 0.7, 0.5, 0.35, 0.3, 0.42, 0.3, 0.2, 0.15, 0.1]
             panel("voice", store([])); win("voice", store([]))
             Voice.shared.state = .speaking; Voice.shared.saying = "It's in the sidebar, right under Appearance."; Voice.shared.spokenAt = 12; panel("speaking", store([]))
             Voice.shared.state = .off; Voice.shared.heard = ""
@@ -221,6 +235,14 @@ enum Tools {
             ok("holding the second tap talks until release", log == "DU")
             ok("left then right ⌘ ignored", !taps([(55, true, 1), (55, false, 1.08), (54, true, 1.2), (54, false, 1.28)]))
         }
+        let sp = Talk.words("The moon is drifting away from us, and it's slowly getting farther.")
+        ok("mm-hm doesn't interrupt", !Talk.cutsIn("Mm hmm, yeah.", of: sp, final: true) && !Talk.cutsIn("hem Yeah", of: sp, final: false))
+        ok("stop and why interrupt", Talk.cutsIn("Wait", of: sp, final: false) && Talk.cutsIn("Why?", of: sp, final: true) && Talk.cutsIn("Yes do it", of: sp, final: true))
+        ok("its own words don't interrupt", Talk.strip("the moon is drifting", of: sp).1 == 0 && Talk.strip("away from us what about Mars", of: sp).0 == "what about Mars")
+        ok("waits when you trail off", Talk.patience("How far away is the") > 1 && Talk.patience("How far is Mars?") < 0.5 && Talk.patience("I was thinking,") > 1)
+        ok("stop and bye are understood", Talk.isStop("Wait, stop.") && Talk.isBye("That's all, thanks.") && !Talk.isStop("Stop the timer"))
+        ok("a long opener starts with its first half", Voice.parts("The settings you want are in the menu at the top, right next to the search field.", opening: true).first == "The settings you want are in the menu at the top,")
+        ok("a short opener goes first", Voice.parts("It's 56. Easy one to remember.", opening: true) == ["It's 56.", "Easy one to remember."])
         let v = Voice.next("Hi there. How are", from: 0, done: false)
         ok("speaks whole sentences only", v.0 == "Hi there." && Voice.next("Hi there. How are you?", from: v.1, done: true).0 == "How are you?")
         ok("speech drops markup", Voice.next("Set **this** to `20`.", from: 0, done: true).0 == "Set this to 20.")
@@ -250,5 +272,39 @@ enum Tools {
         ok("bypass changes the rules", free.contains("no question") && !free.contains("Want me to take you there") && ask.contains("Want me to take you there") && ask.contains("Before anything that sends") && !ask.contains("Bypass") && free.contains("Never type passwords"))
         lk.bundle = "com.apple.Terminal"; ok("typing in Terminal asks", Hand.needsOK(.type("ls"), lk) != nil)
         print(bad == 0 ? "all passed" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
+    }
+}
+
+/// A pretend room for testing: recordings play as the person, and Peek's own voice leaks back in, late, echoing and a little distorted.
+final class Rehearsal {
+    private let lock = NSLock(), gain: Float; private var line: [Float], room: [Float], live = true
+    private(set) var doneAt = Date()
+    var busy: Bool { lock.lock(); defer { lock.unlock() }; return !line.isEmpty }
+    init(_ path: String, echo: Float) {
+        gain = echo; line = Self.load(path); srand48(4)
+        room = (0..<2000).map { i in Float(drand48() - 0.5) * exp(-Float(i) / 380) * (i % 3 == 0 ? 0.35 : 0.1) }; room[0] = 1; room[37] = -0.4; room[210] = 0.3
+    }
+    static func load(_ p: String) -> [Float] {
+        guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: p)), let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)), (try? f.read(into: b)) != nil else { return [] }
+        let to = AVAudioFormat(standardFormatWithSampleRate: Echo.rate, channels: 1)!
+        guard let c = AVAudioConverter(from: f.processingFormat, to: to), let o = Voice.convert(b, c, to) else { return [] }
+        let x = Array(UnsafeBufferPointer(start: o.floatChannelData![0], count: Int(o.frameLength)))
+        return Array(x[...(x.lastIndex { abs($0) > 0.01 } ?? x.count - 1)])   // end when the words end
+    }
+    func say(_ p: String) { let x = Self.load(p); lock.lock(); line += x; lock.unlock() }
+    func start(_ h: Hearing) {
+        Thread.detachNewThread { [self] in
+            var t = Speaker.clock; let n = 480
+            while live {
+                var x = [Float](repeating: 0, count: n)
+                lock.lock(); let k = min(n, line.count); for i in 0..<k { x[i] = line[i] }; line.removeFirst(k); if k > 0 { doneAt = Date() }; lock.unlock()
+                if gain > 0 {
+                    let far = Echo.shared.reference(at: t - 0.035 - Double(room.count) / Echo.rate, count: n + room.count)
+                    if far.contains(where: { $0 != 0 }) { for i in 0..<n { var s: Float = 0; for j in 0..<room.count { s += room[j] * far[i + room.count - j] }; x[i] += tanh(s * 0.8) / 0.8 * gain } }
+                }
+                for i in 0..<n { x[i] += Float(drand48() - 0.5) * 0.002 }
+                h.hear(x, at: t); t += Double(n) / Echo.rate; Thread.sleep(forTimeInterval: max(0, t - Speaker.clock))
+            }
+        }
     }
 }

@@ -19,6 +19,7 @@ Peek uses the official command line tools, [Claude Code](https://code.claude.com
 ## What it does
 
 - **Ask by typing or talking.** Double-tap ⌘ to type. Hold the second tap to talk.
+- **A real conversation.** Click the microphone and just talk. Speak over Peek and it stops and listens, with or without headphones.
 - **Points at things.** Answers can outline the button or text they mean.
 - **Does things for you.** It offers, you say yes, it clicks and types. Your own click, key or Esc stops it.
 - **Its own window** keeps your chats, in `~/.peek/chats.json` on your Mac.

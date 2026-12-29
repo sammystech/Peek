@@ -121,6 +121,7 @@ final class ChatStore: ObservableObject {
         guard working else { return }
         if run == nil, !raw.isEmpty { draw() }
         turn += 1; claude.cancel(); openai.cancel()
+        defer { if claude.holds(chat.claude) { chat.claudeSeen = chat.messages.count }; if openai.holds(chat.openai) { chat.openaiSeen = chat.messages.count } }
         if run != nil {
             run = nil; let c = confirming, w = stepping; confirming = nil; stepping = nil; c?(false); w?(nil)
             chat.messages.append(Message(role: .assistant, text: "Stopped.", note: ""))
@@ -131,9 +132,27 @@ final class ChatStore: ObservableObject {
         working = false; searching = false; liveText = ""; save()
     }
 
+    // MARK: a spoken conversation
+    private var cutOff: String?
+    /// They kept talking after a pause: forget the half question. False if an answer already came.
+    func takeBack() -> Bool {
+        guard working, run == nil, let i = chat.messages.lastIndex(where: { $0.role == .user }) else { return false }
+        cancel(); chat.messages.removeSubrange(i...); chat.claudeSeen = min(chat.claudeSeen, i); chat.openaiSeen = min(chat.openaiSeen, i)
+        save(); return true
+    }
+    func interrupted(after told: String) { if run == nil { cancel(); cutOff = told } }
+    func heardAll() { cutOff = nil }
+    private var ahead: (at: Date, task: Task<Looked, Never>)?
+    /// Look at the screen during the pause, so it's ready when the question is.
+    func lookAhead() {
+        guard !working, useScreen, Prefs.shared.seeScreen, ahead.map({ $0.at.timeIntervalSinceNow < -2 }) ?? true else { return }
+        let t = target, old = snap; ahead = (Date(), Task { @MainActor in await Self.look(t, old) })
+    }
+    struct Looked { var context = "", images: [Data] = [], shot: Shot? }
+
     private var spoken = false
     func send(using forced: Model? = nil, voice: Bool = false) {
-        spoken = voice
+        spoken = voice; if !Self.testing, Prefs.shared.talks != voice { Prefs.shared.talks = voice }
         let q = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty, run?.confirm != nil, let y = Tags.isYes(q) { draft = ""; return answerConfirm(y) }
         guard !q.isEmpty, !working else { return }
@@ -161,28 +180,28 @@ final class ChatStore: ObservableObject {
         turn += 1
         let mine = turn, t = target, old = snap
         Task { @MainActor in
-            var images: [Data] = [], context = ""
             shot = nil
-            if see {
-                let front = Activity.shared.front
-                async let s = Task.detached { () -> ScreenSnapshot in
-                    var s = ScreenReader.snapshot(front)
-                    if s.pid != 0, !ScreenReader.hiddenApps.contains(s.bundle) {
-                        let r = ScreenReader.readWindow(s.pid, budget: 0.35); s.text = r.text; if !r.url.isEmpty { s.url = r.url }
-                    }
-                    return s
-                }.value
-                let at = t.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) } ?? old.windowRect.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Self.mouse
-                async let c = ScreenReader.capture(at: at, closeup: t?.rect ?? old.selectionRect)
-                var now = await s; let pic = await c
-                if now.selection.isEmpty { now.selection = old.selection }   // opening the panel can drop a selection
-                shot = pic
-                if let pic { images = [pic.full] + (pic.closeup.map { [$0] } ?? []) }
-                context = Self.describe(now, t, pic)
-            }
+            let early = ahead.flatMap { $0.at.timeIntervalSinceNow > -2.5 ? $0.task : nil }; ahead = nil
+            let l = !see ? Looked() : spoken && early != nil ? await early!.value : await Self.look(t, old)
             guard mine == turn else { return }
-            deliver(q, m, context, images, mine)
+            if spoken { Voice.shared.trace("looked at the screen") }
+            shot = l.shot; deliver(q, m, l.context, l.images, mine)
         }
+    }
+    @MainActor private static func look(_ t: Target?, _ old: ScreenSnapshot) async -> Looked {
+        let front = Activity.shared.front
+        async let s = Task.detached { () -> ScreenSnapshot in
+            var s = ScreenReader.snapshot(front)
+            if s.pid != 0, !ScreenReader.hiddenApps.contains(s.bundle) {
+                let r = ScreenReader.readWindow(s.pid, budget: 0.35); s.text = r.text; if !r.url.isEmpty { s.url = r.url }
+            }
+            return s
+        }.value
+        let at = t.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) } ?? old.windowRect.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Self.mouse
+        async let c = ScreenReader.capture(at: at, closeup: t?.rect ?? old.selectionRect)
+        var now = await s; let pic = await c
+        if now.selection.isEmpty { now.selection = old.selection }   // opening the panel can drop a selection
+        return Looked(context: Self.describe(now, t, pic), images: pic.map { [$0.full] + ($0.closeup.map { [$0] } ?? []) } ?? [], shot: pic)
     }
     static var mouse: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
@@ -212,14 +231,15 @@ final class ChatStore: ObservableObject {
         let seen = !live ? 0 : m.engine == .claude ? chat.claudeSeen : chat.openaiSeen
         let missed = seen < end ? chat.messages[seen..<end].filter { !$0.failed } : []
         let history = missed.isEmpty ? "" : "<earlier_in_this_chat>\n" + missed.map { "\($0.role == .user ? "User" : "Assistant"): \($0.text)" }.joined(separator: "\n").suffix(24000) + "\n</earlier_in_this_chat>\n\n"
-        let aloud = spoken ? "\n\n(Asked by voice, and the answer is read aloud. Talk like a friendly person in a conversation: warm, relaxed, contractions, varied sentence lengths, first sentence short, one to three sentences in all. No lists, code, symbols or web addresses unless asked.)" : ""
-        let t = Turn(text: history + context + q + aloud, images: images)
+        let broke = spoken ? cutOff.map { "(They talked over your last answer. \($0.isEmpty ? "They had heard none of it" : "The last thing they heard was: \"\($0.suffix(160))\""). Respond to what they say now, and don't repeat yourself.)\n\n" } ?? "" : ""; cutOff = nil
+        let aloud = spoken ? "\n\n(This is a live voice call and your answer is read aloud. Open with a very short sentence of two to six words that already answers or reacts, then go on. Talk like a sharp, friendly person: relaxed, contractions, varied sentence lengths. The words come from speech recognition, so work out what they meant if one looks wrong, and if they correct or redirect you, just go with it. One to three sentences in all. No lists, code, symbols or web addresses unless asked.)" : ""
+        let t = Turn(text: history + context + broke + q + aloud, images: images)
         let h: (EngineEvent) -> Void = { [weak self] e in
             guard let self, mine == turn else { return }
             switch e {
             case .session(let id): if m.engine == .claude { chat.claude = id } else { chat.openai = id }
             case .searching: searching = true
-            case .text(let s): if searching { searching = false }; raw += s; show(mine)
+            case .text(let s): if spoken, raw.isEmpty { Voice.shared.trace("first words from the model") }; if searching { searching = false }; raw += s; show(mine)
             case .done:
                 let (text, pts) = Self.parse(raw, shot), go = Prefs.shared.act ? Tags.split(raw).go : nil
                 var a = Message(role: .assistant, text: text, note: m.name, pointers: Prefs.shared.pointing ? pts : []); a.offer = go

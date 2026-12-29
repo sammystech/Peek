@@ -42,6 +42,7 @@ struct SettingsView: View {
             group("Answers and voice") {
                 toggle("Search the web", nil, $p.web)
                 line; toggle("Read answers aloud", "When you ask by voice", $p.speak)
+                line; toggle("Interrupt by talking", "Peek stops and listens when you speak", $p.interrupt)
                 line; row("Voice", Speaker.available ? nil : "Using the Mac's voice. Install the natural one in Set up.") {
                     if Speaker.available { HStack(spacing: 8) {
                         Button("Play") { if !Voice.shared.on { let s = Speaker.shared; s.stop(); s.onWord = nil; s.onLevel = nil; s.onDone = nil; s.onFail = nil; s.say("Hey, it's me. Ask me anything about what's on your screen.") } }

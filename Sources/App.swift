@@ -210,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hint = target == nil && Prefs.shared.suggest && Prefs.shared.seeScreen
         look(front) { [weak self] in if hint, let self, panel.isVisible { suggest() } }
         watchMouse()
-        DispatchQueue.main.async { self.store.warm(); Usage.shared.soon(20) }
+        DispatchQueue.main.async { self.store.warm(); Usage.shared.soon(20); if Prefs.shared.talks, Prefs.shared.speak { Speaker.shared.warm() } }   // the voice takes seconds to load, so start now if you usually talk
     }
     /// Fill in the window title and selection without holding anything up.
     private func look(_ front: NSRunningApplication?, then: @escaping () -> Void = {}) {

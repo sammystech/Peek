@@ -85,7 +85,7 @@ struct Turn {
 final class ClaudeEngine {
     private var proc: JSONProcess?
     private(set) var session = ""
-    private var slug = "", web = true, busy = false, streamed = false
+    private var slug = "", web = true, busy = false, streamed = false, draining = false
     private var handler: ((EngineEvent) -> Void)?
 
     /// Start (or keep) a process so the first answer has no launch delay.
@@ -104,7 +104,7 @@ final class ClaudeEngine {
         p.onLine = { [weak self] in self?.line($0) }
         p.onExit = { [weak self] err in
             guard let self else { return }
-            proc = nil
+            proc = nil; draining = false
             if busy { finish(.failed(err.isEmpty ? "Claude stopped unexpectedly. Try again." : err, limit: false)) }
         }
         do { try p.start(); proc = p; p.send(["type": "control_request", "request_id": "init", "request": ["subtype": "initialize"]]) }
@@ -148,6 +148,7 @@ final class ClaudeEngine {
             if let u = (r["response"] as? [String: Any])?["rate_limits"] as? [String: Any] { b?(u) }
             return
         }
+        if draining { if o["type"] as? String == "result" { draining = false }; return }   // the rest of an answer that was stopped
         guard busy else { return }
         switch o["type"] as? String {
         case "stream_event":
@@ -171,8 +172,17 @@ final class ClaudeEngine {
         }
     }
     private func finish(_ e: EngineEvent) { busy = false; let h = handler; handler = nil; h?(e) }
-    func cancel() { if busy { busy = false; handler = nil; proc?.stop(); proc = nil } }
-    func stop() { busy = false; handler = nil; proc?.stop(); proc = nil; session = "" }
+    /// Stop this answer but keep the process and its memory, so the next one starts right away.
+    func cancel() {
+        guard busy else { return }
+        busy = false; handler = nil; draining = true; let p = proc
+        p?.send(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in   // it never let go: start clean
+            guard let self, draining, p === proc else { return }
+            let h = handler; stop(); h?(.failed("Claude got stuck, so I restarted it. Ask again.", limit: false))
+        }
+    }
+    func stop() { busy = false; draining = false; handler = nil; proc?.stop(); proc = nil; session = "" }
 }
 
 /// OpenAI models, through the ChatGPT login that Codex already uses.

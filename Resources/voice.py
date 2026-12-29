@@ -2,7 +2,7 @@
 
 Chatterbox Turbo does the talking. Kokoro steps in if Chatterbox isn't installed or trips over a sentence.
 """
-import base64, glob, json, os, re, sys
+import base64, glob, json, os, queue, re, sys, threading
 os.environ["HF_HUB_OFFLINE"] = "1"
 out = os.fdopen(os.dup(1), "w", buffering=1); os.dup2(2, 1)   # libraries that print can't break the JSON
 import numpy as np
@@ -78,8 +78,18 @@ if not order: print(json.dumps({"fatal": "no voice model"}), file=out); sys.exit
 engine(order[0])("Ready to talk.", "natural")
 print(json.dumps({"ready": order[0].__name__}), file=out)
 
-for line in sys.stdin:
-    q = json.loads(line); err = "nothing to say"
+jobs, dropped = queue.Queue(), [0]
+def listen():
+    for line in sys.stdin:
+        q = json.loads(line)
+        if "drop" in q: dropped[0] = q["drop"]
+        else: jobs.put(q)
+    jobs.put(None)
+threading.Thread(target=listen, daemon=True).start()
+
+while (q := jobs.get()) is not None:
+    if q["id"] <= dropped[0]: continue   # you interrupted: nobody is waiting for this one
+    err = "nothing to say"
     for kind in order:
         try:
             x, w = engine(kind)(q["text"], q["voice"])
